@@ -9,8 +9,9 @@ Rules (agreed with the page owner):
   * engagement = page_post_engagements
   * posts      = posts published by the page, counted by Vietnam date
   * spend      = spend Meta reports for ads promoting the page in ad account
-                 U.C 01, multiplied by the client rate SPEND_RATE (1.75),
-                 only for days from SPEND_RULE_FROM on (earlier spend is left untouched)
+                 U.C 01, multiplied by the client rate SPEND_RATE (1.75).
+                 Before SPEND_RULE_FROM, a figure typed on the owner's Page Pulse
+                 site (SITE) is copied instead wherever the site has one.
 
 The Graph API token is injected by the network proxy; none is read here.
 
@@ -28,7 +29,8 @@ GRAPH = "https://graph.facebook.com/v23.0/"
 PAGE_ID = "105457359048232"
 AD_ACCOUNT = "act_2300827287005675"
 SPEND_RATE = 1.75
-SPEND_RULE_FROM = "2026-12-01"  # the x1.75 rule applies from this date; November spend came from the owner's site
+SPEND_RULE_FROM = "2026-12-01"  # before this date the owner's site figure wins where one exists
+SITE = "https://page-pulse-weekly-nov11.transonha-work.chatgpt.site"
 VN = dt.timezone(dt.timedelta(hours=7))
 PACIFIC = dt.timezone(dt.timedelta(hours=-8))  # Facebook page insights days
 
@@ -91,10 +93,24 @@ def ad_spend(days, since):
                          time_increment=1, time_range=time_range, limit=500):
         if page_of.get(row["ad_id"]) == PAGE_ID:
             spend[row["date_start"]] += float(row["spend"])
+    early = sorted(d for d in set(spend) | set(days) if d < SPEND_RULE_FROM)
+    site = site_spend(early[0], min(early[-1], dt.date.today().isoformat())) if early else {}
     for day, value in spend.items():
-        if day < SPEND_RULE_FROM:
-            continue  # spend before this date was taken from the owner's own site; never overwrite it
-        days[day].update(spendMeta=round(value), spend=round(value * SPEND_RATE), spendRate=SPEND_RATE)
+        days[day].update(spendMeta=round(value))
+        if day not in site:
+            days[day].update(spend=round(value * SPEND_RATE), spendRate=SPEND_RATE, spendSource="facebook")
+    for day, value in site.items():
+        # before SPEND_RULE_FROM a figure on the owner's site wins, copied as is
+        days[day].update(spend=int(value), spendSource="site", spendRate={"__delete__": True})
+
+
+def site_spend(start, end):
+    """Ad spend the owner typed on the Page Pulse site, {day: amount}; days left blank are absent."""
+    url = SITE + "/api/ads?" + urllib.parse.urlencode({"from": start, "to": end})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; mimosa-sync/1.0)", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        ads = json.load(resp).get("ads") or {}
+    return {day: v for day, v in ads.items() if start <= day <= end and isinstance(v, int) and v >= 0}
 
 
 def main():
