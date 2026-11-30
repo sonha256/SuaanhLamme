@@ -12,6 +12,11 @@ Rules (agreed with the page owner):
                  U.C 01, multiplied by the client rate SPEND_RATE (1.75).
                  Before SPEND_RULE_FROM, a figure typed on the owner's Page Pulse
                  site (SITE) is copied instead wherever the site has one.
+  * msgContacts = people who sent the page a Messenger message that Vietnam day;
+                 msgIds holds them as short salted hashes so any range can count
+                 distinct people; msgNew = people whose first-ever message fell that day
+  * comments   = comments by others (replies included) on the page's own posts
+                 and on its ad posts in U.C 01, by Vietnam date
 
 The Graph API token is injected by the network proxy; none is read here.
 
@@ -19,6 +24,7 @@ Usage: python3 -I fbsync/mimosa_sync.py OUT_DIR [DAYS]
 """
 import collections
 import datetime as dt
+import hashlib
 import json
 import os
 import sys
@@ -31,6 +37,8 @@ AD_ACCOUNT = "act_2300827287005675"
 SPEND_RATE = 1.75
 SPEND_RULE_FROM = "2026-12-01"  # before this date the owner's site figure wins where one exists
 SITE = "https://page-pulse-weekly-nov11.transonha-work.chatgpt.site"
+HASH_SALT = "mimosa-farmstay/"  # people are stored only as short salted hashes of their page-scoped id
+COMMENT_POST_LOOKBACK = 45  # count new comments on posts published up to this many days before the window
 VN = dt.timezone(dt.timedelta(hours=7))
 PACIFIC = dt.timezone(dt.timedelta(hours=-8))  # Facebook page insights days
 
@@ -113,6 +121,73 @@ def site_spend(start, end):
     return {day: v for day, v in ads.items() if start <= day <= end and isinstance(v, int) and v >= 0}
 
 
+def vn_day(stamp):
+    return dt.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z").astimezone(VN).date().isoformat()
+
+
+def person_key(psid):
+    """Short salted hash: lets the tool count distinct people over any range without storing who they are."""
+    return hashlib.sha256((HASH_SALT + psid).encode()).hexdigest()[:12]
+
+
+def messaging(days, since, page_token):
+    """Per Vietnam day: people who messaged the page (msgContacts, msgIds) and people messaging it for the first time ever (msgNew)."""
+    start = since.isoformat()
+    people = collections.defaultdict(set)
+    new = collections.Counter()
+    resp = get(PAGE_ID + "/conversations", fields="id,updated_time", platform="messenger", limit=100, access_token=page_token)
+    convs = []
+    while True:
+        batch = resp.get("data", [])
+        convs += [c for c in batch if vn_day(c["updated_time"]) >= start]
+        nxt = resp.get("paging", {}).get("next")
+        if not nxt or not batch or vn_day(batch[-1]["updated_time"]) < start:
+            break
+        resp = get(nxt)
+    for conv in convs:
+        msgs = all_pages(conv["id"] + "/messages", fields="created_time,from", limit=100, access_token=page_token)
+        mine = [(vn_day(m["created_time"]), m["from"]["id"]) for m in msgs
+                if (m.get("from") or {}).get("id") and m["from"]["id"] != PAGE_ID]
+        if not mine:
+            continue
+        first = min(d for d, _ in mine)
+        if first >= start:
+            new[first] += 1
+        for day, psid in mine:
+            if day >= start:
+                people[day].add(person_key(psid))
+    today = dt.datetime.now(VN).date().isoformat()
+    day = since
+    while day.isoformat() <= today:
+        d = day.isoformat()
+        ids = sorted(people.get(d, ()))
+        days[d].update(msgContacts=len(ids), msgIds=ids, msgNew=new.get(d, 0))
+        day += dt.timedelta(days=1)
+
+
+def comments(days, since, page_token):
+    """Per Vietnam day: comments other people left on the page's posts and ad posts (replies included)."""
+    start = since.isoformat()
+    lookback = int(dt.datetime.combine(since - dt.timedelta(days=COMMENT_POST_LOOKBACK), dt.time(), VN).timestamp())
+    count = collections.Counter()
+    targets = {p["id"] for p in all_pages(PAGE_ID + "/posts", fields="id", since=lookback, limit=100, access_token=page_token)}
+    # Ad posts of the page (often never shown on its timeline) carry most of the comments
+    for ad in all_pages(AD_ACCOUNT + "/ads", fields="creative{effective_object_story_id}", limit=200):
+        story = (ad.get("creative") or {}).get("effective_object_story_id") or ""
+        if story.startswith(PAGE_ID + "_"):
+            targets.add(story)
+    for target in sorted(targets):
+        for c in all_pages(target + "/comments", fields="created_time,from", filter="stream", limit=100, access_token=page_token):
+            day = vn_day(c["created_time"])
+            if day >= start and (c.get("from") or {}).get("id") != PAGE_ID:
+                count[day] += 1
+    today = dt.datetime.now(VN).date().isoformat()
+    day = since
+    while day.isoformat() <= today:
+        days[day.isoformat()]["comments"] = count.get(day.isoformat(), 0)
+        day += dt.timedelta(days=1)
+
+
 def main():
     out_dir = sys.argv[1]
     n_days = int(sys.argv[2]) if len(sys.argv) > 2 else 4
@@ -122,6 +197,8 @@ def main():
     days = collections.defaultdict(dict)
     page_metrics(days, since, page_token)
     ad_spend(days, since)
+    messaging(days, since, page_token)
+    comments(days, since, page_token)
 
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     os.makedirs(out_dir, exist_ok=True)
