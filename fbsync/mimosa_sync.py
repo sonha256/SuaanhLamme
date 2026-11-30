@@ -9,7 +9,8 @@ Rules (agreed with the page owner):
   * engagement = page_post_engagements
   * posts      = posts published by the page, counted by Vietnam date
   * spend      = spend Meta reports for ads promoting the page in ad account
-                 U.C 01, multiplied by the client rate SPEND_RATE (1.75)
+                 U.C 01, multiplied by the client rate SPEND_RATE (1.75),
+                 only for days from SPEND_RULE_FROM on (earlier spend is left untouched)
 
 The Graph API token is injected by the network proxy; none is read here.
 
@@ -27,6 +28,7 @@ GRAPH = "https://graph.facebook.com/v23.0/"
 PAGE_ID = "105457359048232"
 AD_ACCOUNT = "act_2300827287005675"
 SPEND_RATE = 1.75
+SPEND_RULE_FROM = "2026-12-01"  # the x1.75 rule applies from this date; November spend came from the owner's site
 VN = dt.timezone(dt.timedelta(hours=7))
 PACIFIC = dt.timezone(dt.timedelta(hours=-8))  # Facebook page insights days
 
@@ -90,6 +92,8 @@ def ad_spend(days, since):
         if page_of.get(row["ad_id"]) == PAGE_ID:
             spend[row["date_start"]] += float(row["spend"])
     for day, value in spend.items():
+        if day < SPEND_RULE_FROM:
+            continue  # spend before this date was taken from the owner's own site; never overwrite it
         days[day].update(spendMeta=round(value), spend=round(value * SPEND_RATE), spendRate=SPEND_RATE)
 
 
