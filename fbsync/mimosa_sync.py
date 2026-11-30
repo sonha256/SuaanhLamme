@@ -95,13 +95,13 @@ def ad_spend(days, since):
             spend[row["date_start"]] += float(row["spend"])
     early = sorted(d for d in set(spend) | set(days) if d < SPEND_RULE_FROM)
     site = site_spend(early[0], min(early[-1], dt.date.today().isoformat())) if early else {}
+    # Only the billed figure is stored: the raw Meta amount and the rate stay out of the shared tool.
     for day, value in spend.items():
-        days[day].update(spendMeta=round(value))
         if day not in site:
-            days[day].update(spend=round(value * SPEND_RATE), spendRate=SPEND_RATE, spendSource="facebook")
+            days[day].update(spend=round(value * SPEND_RATE), spendSource="facebook")
     for day, value in site.items():
         # before SPEND_RULE_FROM a figure on the owner's site wins, copied as is
-        days[day].update(spend=int(value), spendSource="site", spendRate={"__delete__": True})
+        days[day].update(spend=int(value), spendSource="site")
 
 
 def site_spend(start, end):
