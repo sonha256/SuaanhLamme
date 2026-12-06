@@ -12,6 +12,7 @@ Rules (agreed with the page owner):
                  U.C 01, multiplied by the client rate SPEND_RATE (1.75).
                  Before SPEND_RULE_FROM, a figure typed on the owner's Page Pulse
                  site (SITE) is copied instead wherever the site has one.
+                 A day listed in SPEND_OVERRIDES always takes the owner's figure.
   * msgContacts = people who sent the page a Messenger message that Vietnam day;
                  msgIds holds them as short salted hashes so any range can count
                  distinct people; msgNew = people whose first-ever message fell that day
@@ -37,6 +38,12 @@ AD_ACCOUNT = "act_2300827287005675"
 SPEND_RATE = 1.75
 SPEND_RULE_FROM = "2026-12-01"  # before this date the owner's site figure wins where one exists
 SITE = "https://page-pulse-weekly-nov11.transonha-work.chatgpt.site"
+# Billed figures the page owner set by hand; they win over every rule above and are never recomputed.
+# Week 30/11-06/12/2026: owner set the week total to 1,780,000 VND, split by each day's share of Meta spend.
+SPEND_OVERRIDES = {
+    "2026-11-30": 334757, "2026-12-01": 334757, "2026-12-02": 239112, "2026-12-03": 239112,
+    "2026-12-04": 239112, "2026-12-05": 239112, "2026-12-06": 154038,
+}
 HASH_SALT = "mimosa-farmstay/"  # people are stored only as short salted hashes of their page-scoped id
 COMMENT_POST_LOOKBACK = 45  # count new comments on posts published up to this many days before the window
 VN = dt.timezone(dt.timedelta(hours=7))
@@ -110,6 +117,9 @@ def ad_spend(days, since):
     for day, value in site.items():
         # before SPEND_RULE_FROM a figure on the owner's site wins, copied as is
         days[day].update(spend=int(value), spendSource="site")
+    for day, value in SPEND_OVERRIDES.items():
+        if day >= since.isoformat():
+            days[day].update(spend=value, spendSource="owner")
 
 
 def site_spend(start, end):
