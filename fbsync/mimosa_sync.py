@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -187,7 +188,13 @@ def comments(days, since, page_token):
         if story.startswith(PAGE_ID + "_"):
             targets.add(story)
     for target in sorted(targets):
-        for c in all_pages(target + "/comments", fields="created_time,from", filter="stream", limit=100, access_token=page_token):
+        try:
+            found = all_pages(target + "/comments", fields="created_time,from", filter="stream", limit=100, access_token=page_token)
+        except urllib.error.HTTPError as err:
+            # One post Facebook cannot serve (deleted ad, transient 5xx) must not stop the whole sync
+            print("skip comments of", target, err.code, file=sys.stderr)
+            continue
+        for c in found:
             day = vn_day(c["created_time"])
             if day >= start and (c.get("from") or {}).get("id") != PAGE_ID:
                 count[day] += 1
